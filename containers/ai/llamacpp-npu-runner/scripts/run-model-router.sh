@@ -4,14 +4,24 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-echo "Generating models.ini..."
-# The server still starts when this fails, but with the models.ini already in /models (the
+# The image backs the language models service and, with LLAMACPP_SPEECH_MODELS=true, the
+# speech one (app_services/llamacpp_tts), both over the same /models: each serves only its
+# own models, from a preset of its own, so neither overwrites the one the other started with.
+CONFIGURE_ARGS=()
+MODELS_PRESET=/models/models.ini
+if [ "${LLAMACPP_SPEECH_MODELS,,}" = "true" ]; then
+  CONFIGURE_ARGS=(--speech)
+  MODELS_PRESET=/models/models-tts.ini
+fi
+
+echo "Generating ${MODELS_PRESET}..."
+# The server still starts when this fails, but with the preset already in /models (the
 # models-downloader writes one too), which lacks the per-model settings: a decision model
 # then gets the micro-batch of the chat models and rejects its prompts. Say so in the log.
-python3 /configure-llamacpp.py /models
+python3 /configure-llamacpp.py /models "${CONFIGURE_ARGS[@]}"
 status=$?
 if [ "${status}" -ne 0 ]; then
-  echo "WARNING: configure-llamacpp.py failed (exit status ${status}): starting with the existing models.ini, without per-model settings" >&2
+  echo "WARNING: configure-llamacpp.py failed (exit status ${status}): starting with the existing ${MODELS_PRESET}, without per-model settings" >&2
 fi
 
 echo "Starting LLama server..."
@@ -40,7 +50,7 @@ fi
 # server unable to load the 8B model that needed all four.
 size_models() {
   local mode="$1" ctx="$2" fallback="$3" answer status
-  answer="$(python3 /configure-llamacpp.py /models "${mode}" --ctx "${ctx}")"
+  answer="$(python3 /configure-llamacpp.py /models "${CONFIGURE_ARGS[@]}" "${mode}" --ctx "${ctx}")"
   status=$?
   if [ "${status}" -ne 0 ] || ! [[ "${answer}" =~ ^[0-9]+$ ]]; then
     echo "WARNING: configure-llamacpp.py ${mode} failed (exit status ${status}, answer '${answer}'): falling back to ${fallback}" >&2
@@ -104,7 +114,7 @@ LLAMA_ARGS=(
   --device "$DEVICE_LIST"
   -ngl "$NGL"
   --load-mode none
-  --models-preset /models/models.ini
+  --models-preset "${MODELS_PRESET}"
 )
 
 if [ "${LLAMA_SERVER_SILENT}" = "1" ]; then
