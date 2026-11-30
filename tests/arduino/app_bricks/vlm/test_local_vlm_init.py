@@ -20,6 +20,7 @@ import pytest
 from PIL import Image
 from langchain_core.messages import HumanMessage
 
+import arduino.app_bricks.llm.local_llm as local_llm_module
 import arduino.app_bricks.vlm.local_vlm as local_vlm_module
 from arduino.app_bricks.vlm.local_vlm import VisionLanguageModel
 
@@ -54,6 +55,8 @@ def _make_vlm(base_model) -> VisionLanguageModel:
     vlm._model = RecordingModel()  # must stay untouched: init() warms up the base model only
     vlm._keep_streaming = threading.Event()
     vlm._history = RecordingHistory()
+    # A genie model: init() sends the image request alone, with no load through the llama.cpp runner
+    vlm._model_name = "genie:qwen3_vl_4b_instruct"
     return vlm
 
 
@@ -115,3 +118,22 @@ def test_init_wraps_api_errors_into_runtime_error():
 
     with pytest.raises(RuntimeError):
         vlm.init()
+
+
+def test_init_loads_a_llamacpp_model_through_the_router_before_the_image_request(monkeypatch):
+    events = []
+    monkeypatch.setattr(local_llm_module, "load_model", lambda url, model, timeout: events.append(("load", url, model)))
+    base_model = RecordingModel()
+    base_model.invoke = lambda messages, **kwargs: events.append(("image request", kwargs))
+    vlm = _make_vlm(base_model)
+    vlm._model_name = "llamacpp:gemma-4-E2B_q4_0-it-multimodal"
+    vlm._runner_host = "llamacpp-models-runner"
+    vlm._runner_base_url = "http://llamacpp-models-runner:9999/v1"
+
+    vlm.init()
+
+    # The router loads the model, then the image request warms up the vision encoder.
+    assert events == [
+        ("load", "http://llamacpp-models-runner:9999", "gemma-4-E2B_q4_0-it-multimodal"),
+        ("image request", {"max_tokens": 1}),
+    ]

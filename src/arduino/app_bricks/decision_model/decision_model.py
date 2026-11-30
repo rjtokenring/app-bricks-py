@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 import requests
 
 from arduino.app_internal.core import resolve_address, get_brick_config, get_brick_configured_model
+from arduino.app_internal.core.llamacpp_router import RouterError, RunnerUnreachableError, load_model, unload_model
 from arduino.app_utils import AppError, Logger, brick
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ LIST_MODELS_TIMEOUT_S = 10.0
 DEFAULT_TIMEOUT_S = 300.0
 # The first request loads the model into memory, which takes much longer than answering.
 WARMUP_TIMEOUT_S = 300.0
+# Unloading waits for a load in progress first.
+UNLOAD_TIMEOUT_S = 300.0
 RUNNER_HOST = "llamacpp-models-runner"
 RUNNER_PORT = 9999
 
@@ -52,6 +55,7 @@ _CONFIGURE_MODEL_HINT = (
     "Configure a llama.cpp decision model such as llamacpp:vllm-d3-lite-Q8_0 in app.yaml under arduino:decision_model;"
     " the DecisionModel brick does not support genie models."
 )
+_RUNNER_DOWN_HINT = "Make sure the arduino:llamacpp service is running (it starts with the app when the brick is declared in app.yaml)."
 _RUNNER_RESPONSE_HINT = (
     "The llama.cpp models runner returned an unexpected payload: make sure it supports the /v1/systemone endpoint and check runner logs."
 )
@@ -703,20 +707,51 @@ class DecisionModel:
             )
 
     def start(self) -> None:
-        """Loads the model by asking a trivial question, so that the first real decision is fast.
+        """Loads the model and asks it a trivial question, so that the first real decision is fast.
+
+        Called automatically by `App.run()`; call it again after `unload()` to load the model before the next decision.
+        A model already loaded is not loaded again: only the question is sent.
 
         Raises:
-            DecisionModelError: If the runner cannot be reached or fails to load the model.
+            DecisionModelError: If the runner cannot be reached, fails to load the model or the model is not a decision model.
         """
+        started_at = time.perf_counter()
+        try:
+            load_model(self._base_url, self._model_name, WARMUP_TIMEOUT_S)
+        except RunnerUnreachableError as e:
+            raise DecisionModelError(str(e), hint=_RUNNER_DOWN_HINT) from e
+        except RouterError as e:
+            raise DecisionModelError(
+                str(e),
+                hint=f"Download the model '{self._model_id}' from Arduino App Lab and check the logs of the llama.cpp models runner:"
+                " a model may not fit the free memory or NPU sessions.",
+            ) from e
         body: dict[str, Json] = {
             "model": self._model_name,
             "state": "warm-up",
             "questions": {"ready": {"type": "noul", "instructions": "Is the decision model ready?"}},
         }
-        started_at = time.perf_counter()
         self._post(body, timeout=WARMUP_TIMEOUT_S)
         elapsed_s = time.perf_counter() - started_at
         logger.info(f"Decision model '{self._model_id}' ready in {elapsed_s:.2f} s")
+
+    def unload(self) -> None:
+        """Unloads the model from the llama.cpp runner and frees its memory.
+
+        The runner is shared by all the Bricks of the app, so the model is unloaded for every Brick that uses it.
+        The method returns when the memory is free; a model still loading is unloaded when ready. The next
+        decision, or `start()`, loads the model again.
+
+        Raises:
+            DecisionModelError: If the runner cannot be reached or does not unload the model.
+        """
+        try:
+            unload_model(self._base_url, self._model_name, UNLOAD_TIMEOUT_S)
+        except RunnerUnreachableError as e:
+            raise DecisionModelError(str(e), hint=_RUNNER_DOWN_HINT) from e
+        except RouterError as e:
+            raise DecisionModelError(str(e), hint="Check the logs of the llama.cpp models runner.") from e
+        logger.info(f"Decision model '{self._model_id}' unloaded")
 
     def decide(
         self,
@@ -933,10 +968,7 @@ class DecisionModel:
         try:
             response = requests.post(url, json=body, timeout=timeout)
         except requests.ConnectionError as e:
-            raise DecisionModelError(
-                f"Cannot reach the llama.cpp models runner at {url}",
-                hint="Make sure the arduino:llamacpp service is running (it starts with the app when the brick is declared in app.yaml).",
-            ) from e
+            raise DecisionModelError(f"Cannot reach the llama.cpp models runner at {url}", hint=_RUNNER_DOWN_HINT) from e
         except requests.Timeout as e:
             raise DecisionModelError(
                 f"The decision model did not answer within {timeout} s.",

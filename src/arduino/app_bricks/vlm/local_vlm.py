@@ -123,18 +123,20 @@ class VisionLanguageModel(LargeLanguageModel):
         return self._model
 
     def init(self) -> None:
-        """Initializes the internal chain for the VLM.
+        """Loads the model and warms up its vision encoder, so that the first chat is fast.
 
-        This method can be called before any chat or streaming operations.
-        Pre load the model to ensure it's ready for use. Unlike a text-only LLM, a VLM is
-        warmed up with a multimodal request: a solid black image generated in memory plus a
+        This method can be called before any chat or streaming operations, and again after `unload()`.
+        A `llamacpp:` model is first loaded by the llama.cpp runner. Then, unlike a text-only LLM, a VLM
+        is warmed up with a multimodal request: a solid black image generated in memory plus a
         constrained YES/NO question, so the vision encoder is exercised as well. The call is
         made on the base model and does not touch the conversation memory.
-        If the model is not responsive or misconfigured, this method will raise a RuntimeError.
 
         Raises:
-            RuntimeError: If initialization fails due to misconfiguration or API errors.
+            LocalModelError: If the llama.cpp runner cannot be reached or fails to load the model. It is a RuntimeError.
+            RuntimeError: If the model is misconfigured or the runner returns an API error.
         """
+        if self._is_llamacpp_model():
+            self._load_llamacpp_model()
         try:
             # Canary call to force the model load and ensure the runner is responsive.
             image_b64 = base64.b64encode(_canary_image_jpeg()).decode()

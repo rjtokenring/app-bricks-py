@@ -147,6 +147,8 @@ The Brick is initialized with the following parameters:
 
 ## Methods
 
+- **`init()`**: Optional call that loads the model before the first `chat()`: the llama.cpp runner loads it and the call returns when it is ready. Call it again after `unload()` to reload the model ahead of time. Raises `LocalModelError` (a `RuntimeError`, importable from `arduino.app_bricks.multimodal_llm`) when the runner cannot load the model.
+- **`unload()`**: Unloads the model from the llama.cpp runner and frees its memory, for example to make room for another model. The runner is shared by all the Bricks of the app, so the model is unloaded for every Brick that uses it; the next `chat()` (or `init()`) loads it again. An active streaming response of the Brick is stopped first. Raises `LocalModelError` when the runner does not unload the model.
 - **`chat(message, images=None, audio=None, reasoning_effort=None)`**: Sends a prompt with optional images and audio, then returns the complete generated response as a string. `reasoning_effort` optionally sets how much a reasoning model thinks before answering, as a discrete level or an integer token budget, when the local runner supports it.
 - **`chat_stream(message, images=None, audio=None)`**: Sends a prompt with optional images and audio, then yields generated text chunks as they arrive.
 - **`stop_stream()`**: Requests cancellation of the active streaming response.

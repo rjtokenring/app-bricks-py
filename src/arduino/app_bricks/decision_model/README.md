@@ -309,7 +309,8 @@ App.run(watch_garage)
 - **`score(state, instructions, levels, image=None)`**: Asks a single graded question and returns a `ScoreAnswer` (`score`, `legend`, `probabilities`, `confidence`, and the `level` property with the most probable level description). `levels` lists 2 to 10 level descriptions, lowest first.
 - **`check(state, instructions, true_description=None, false_description=None, image=None)`**: Asks a single yes/no question and returns a `NoulAnswer` (`probability` of yes, and the `is_true` property). The two descriptions are optional but must be given together.
 - **`list_models()`**: Returns the model identifiers available on the local inference service (without the `llamacpp:` prefix).
-- **`start()`**: Loads the model with a warm-up request so that the first real decision is fast. Called automatically by `App.run()`.
+- **`start()`**: Loads the model and sends a warm-up request so that the first real decision is fast. Called automatically by `App.run()`; call it again after `unload()` to reload the model ahead of time.
+- **`unload()`**: Unloads the model from the llama.cpp runner and frees its memory, for example to make room for another model. The runner is shared by all the Bricks of the app, so the model is unloaded for every Brick that uses it; the next decision (or `start()`) loads it again.
 
 All methods raise:
 

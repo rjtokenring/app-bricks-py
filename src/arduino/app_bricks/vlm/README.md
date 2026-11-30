@@ -147,7 +147,8 @@ For a `llamacpp:` model, the `LLAMA_ARG_CTX_SIZE` variable sets the context size
 
 ## Methods
 
-- **`init()`**: Optional warm-up call to pre-load the model before the first `chat()`. It sends a tiny black image generated in memory together with a YES/NO question, so the vision encoder is exercised as well. Raises `RuntimeError` if the model is misconfigured or the runner is not responsive.
+- **`init()`**: Optional warm-up call to pre-load the model before the first `chat()`. A `llamacpp:` model is first loaded by the llama.cpp runner; then the call sends a tiny black image generated in memory together with a YES/NO question, so the vision encoder is exercised as well. Call it again after `unload()` to reload the model ahead of time. Raises `LocalModelError` (a `RuntimeError`, importable from `arduino.app_bricks.vlm`) when the runner cannot load the model, `RuntimeError` if the model is misconfigured or the runner is not responsive.
+- **`unload()`**: Unloads a `llamacpp:` model from the llama.cpp runner and frees its memory, for example to make room for another model. The runner is shared by all the Bricks of the app, so the model is unloaded for every Brick that uses it; the next `chat()` (or `init()`) loads it again. An active streaming response of the Brick is stopped first. On a `genie:` model it only logs a warning. Raises `LocalModelError` when the runner does not unload the model.
 - **`chat(message, images=None, reasoning_effort=None)`**: Sends a prompt and optional images, then returns the complete generated response as a string. `reasoning_effort` optionally sets how much a reasoning model thinks before answering, as a discrete level or an integer token budget, when the local runner supports it.
 - **`chat_stream(message, images=None)`**: Sends a prompt and optional images, then yields generated text chunks as they arrive.
 - **`stop_stream()`**: Requests cancellation of the active streaming response.

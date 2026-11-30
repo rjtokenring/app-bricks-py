@@ -48,6 +48,9 @@ EXPECTED_SIGNATURES = {
     "start": [
         ("self", _P.POSITIONAL_OR_KEYWORD, False),
     ],
+    "unload": [
+        ("self", _P.POSITIONAL_OR_KEYWORD, False),
+    ],
     "decide": [
         ("self", _P.POSITIONAL_OR_KEYWORD, False),
         ("state", _P.POSITIONAL_OR_KEYWORD, False),

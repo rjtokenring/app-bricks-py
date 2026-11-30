@@ -13,8 +13,9 @@ from typing import Any, NoReturn, Self
 from arduino.app_bricks.cloud_llm import CloudLLM, CloudModelProvider, ReasoningEffort
 from arduino.app_bricks.cloud_llm.cloud_llm import DEFAULT_MEMORY, ToolLike
 from arduino.app_bricks.cloud_llm.memory import MessagePersistence
-from arduino.app_utils import Logger, brick
+from arduino.app_utils import AppError, Logger, brick
 from arduino.app_internal.core import resolve_address, get_brick_config, get_brick_configured_model
+from arduino.app_internal.core.llamacpp_router import RouterError, RunnerUnreachableError, load_model, unload_model
 
 from openai import OpenAI, APIConnectionError, APIError, BadRequestError
 from collections.abc import Iterator, Sequence
@@ -39,6 +40,14 @@ MEDIA_ENCODE_FAILURE = "failed to process mtmd chunk"
 
 # Local runners don't check the API key, but the OpenAI clients require one.
 _RUNNER_API_KEY = "api_key"
+
+# Loading a large model on the UNO Q CPU takes minutes. Unloading waits for a load in progress first.
+LOAD_TIMEOUT_S = 300.0
+UNLOAD_TIMEOUT_S = 300.0
+
+
+class LocalModelError(AppError, RuntimeError):
+    """Raised when the llama.cpp models runner cannot load or unload the model of the brick."""
 
 
 @brick
@@ -286,20 +295,78 @@ class LargeLanguageModel(CloudLLM):
             raise
 
     def init(self) -> None:
-        """Initializes the internal chain for the LLM.
+        """Loads the model, so that the first chat is fast.
 
-        This method can be called before any chat or streaming operations.
-        Pre load the model to ensure it's ready for use. If the model is not responsive or misconfigured,
-        this method will raise a RuntimeError.
+        This method can be called before any chat or streaming operations, and again after `unload()`.
+        A `llamacpp:` model is loaded by the llama.cpp runner, and the method returns when the model is ready
+        (at once if it is already loaded); a `genie:` model is loaded with a one-token request.
 
         Raises:
-            RuntimeError: If initialization fails due to misconfiguration or API errors.
+            LocalModelError: If the llama.cpp runner cannot be reached or fails to load the model. It is a RuntimeError.
+            RuntimeError: If the model is misconfigured or the runner returns an API error.
         """
+        if self._is_llamacpp_model():
+            self._load_llamacpp_model()
+            return
         try:
             # Canary call to force the model load and ensure the runner is responsive.
             self._base_model.invoke([HumanMessage(content="ping")], max_tokens=1)
         except (BadRequestError, APIError) as e:
             self._handle_api_error(logger, e)
+
+    def unload(self) -> None:
+        """Unloads the model from the llama.cpp runner and frees its memory.
+
+        The runner is shared by all the Bricks of the app, so the model is unloaded for every Brick that uses it.
+        A streaming response of this Brick is stopped first. The method returns when the memory is free; a model
+        still loading is unloaded when ready. The next chat, or `init()`, loads the model again.
+        A `genie:` model cannot be unloaded: the method logs a warning and leaves it loaded.
+
+        Raises:
+            LocalModelError: If the llama.cpp runner cannot be reached or does not unload the model. It is a RuntimeError.
+        """
+        if not self._is_llamacpp_model():
+            logger.warning(f"Model '{self._model_name}' cannot be unloaded: only llama.cpp models can. It stays loaded.")
+            return
+        self.stop_stream()
+        try:
+            unload_model(self._router_url(), self._router_model(), UNLOAD_TIMEOUT_S)
+        except RouterError as e:
+            raise self._local_model_error(e, hint=f"Check the logs of the models runner '{self._runner_host}'.") from e
+        logger.info(f"Model '{self._model_name}' unloaded")
+
+    def _is_llamacpp_model(self) -> bool:
+        return self._model_name.startswith(f"{self.LLAMACPP_MODEL}:")
+
+    def _router_url(self) -> str:
+        """The root URL of the llama.cpp runner: its model load and unload endpoints are not under /v1."""
+        return self._runner_base_url.removesuffix("/v1")
+
+    def _router_model(self) -> str:
+        return self._model_name.split(":")[-1]
+
+    def _load_llamacpp_model(self) -> None:
+        """Loads the `llamacpp:` model of the brick and waits until it is ready.
+
+        Raises:
+            LocalModelError: If the llama.cpp runner cannot be reached or fails to load the model.
+        """
+        started_at = time.perf_counter()
+        try:
+            load_model(self._router_url(), self._router_model(), LOAD_TIMEOUT_S)
+        except RouterError as e:
+            raise self._local_model_error(
+                e,
+                hint=f"Make sure the model is downloaded in Arduino App Lab and check the logs of the models runner '{self._runner_host}':"
+                " a model may not fit the free memory or NPU sessions.",
+            ) from e
+        logger.info(f"Model '{self._model_name}' ready in {time.perf_counter() - started_at:.2f} s")
+
+    def _local_model_error(self, error: RouterError, hint: str) -> LocalModelError:
+        """The LocalModelError for a router error, with `hint` unless the runner did not answer at all."""
+        if isinstance(error, RunnerUnreachableError):
+            hint = f"Make sure the models runner '{self._runner_host}' is running: it starts with the app when the Brick is declared in app.yaml."
+        return LocalModelError(str(error), hint=hint)
 
     def chat(
         self,

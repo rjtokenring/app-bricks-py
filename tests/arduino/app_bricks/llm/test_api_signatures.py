@@ -100,6 +100,8 @@ def test_cloud_llm_init_accepts_var_keyword_passthrough():
 EXPECTED_LLM_PUBLIC_METHODS = {
     "__init__",
     "list_models",
+    "init",
+    "unload",
     "with_memory",
     "get_client",
     "chat",
@@ -150,6 +152,12 @@ EXPECTED_LLM_SIGNATURES = {
         ("self", _P.POSITIONAL_OR_KEYWORD, False),
         ("message", _P.POSITIONAL_OR_KEYWORD, False),
         ("images", _P.POSITIONAL_OR_KEYWORD, True),
+    ],
+    "init": [
+        ("self", _P.POSITIONAL_OR_KEYWORD, False),
+    ],
+    "unload": [
+        ("self", _P.POSITIONAL_OR_KEYWORD, False),
     ],
     "stop_stream": [
         ("self", _P.POSITIONAL_OR_KEYWORD, False),

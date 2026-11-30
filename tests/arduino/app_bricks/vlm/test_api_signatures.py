@@ -109,6 +109,8 @@ def test_parent_inits_accept_var_keyword_passthrough():
 
 EXPECTED_VLM_PUBLIC_METHODS = {
     "__init__",
+    "init",
+    "unload",
     "get_client",
     "chat",
     "chat_stream",
@@ -150,6 +152,12 @@ EXPECTED_VLM_SIGNATURES = {
         ("self", _P.POSITIONAL_OR_KEYWORD, False),
         ("message", _P.POSITIONAL_OR_KEYWORD, False),
         ("images", _P.POSITIONAL_OR_KEYWORD, True),
+    ],
+    "init": [
+        ("self", _P.POSITIONAL_OR_KEYWORD, False),
+    ],
+    "unload": [
+        ("self", _P.POSITIONAL_OR_KEYWORD, False),
     ],
     "stop_stream": [
         ("self", _P.POSITIONAL_OR_KEYWORD, False),

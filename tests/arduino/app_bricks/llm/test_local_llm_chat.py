@@ -14,6 +14,8 @@ def _make_llm() -> LargeLanguageModel:
     llm = LargeLanguageModel.__new__(LargeLanguageModel)
     llm._reasoning_effort_default = None
     llm._reasoning_model = None
+    # A genie model: init() warms it up with a one-token request
+    llm._model_name = "genie:qwen3_4b_instruct_2507"
     return llm
 
 

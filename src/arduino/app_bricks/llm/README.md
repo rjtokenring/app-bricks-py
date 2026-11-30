@@ -68,6 +68,8 @@ App.run(ask_prompt)
 
 ## Methods
 
+- **`init()`**: Optional call that loads the model before the first `chat()`. A `llamacpp:` model is loaded by the llama.cpp runner and the call returns when it is ready; a `genie:` model is loaded with a one-token request. Call it again after `unload()` to reload the model ahead of time. Raises `LocalModelError` (a `RuntimeError`, importable from `arduino.app_bricks.llm`) when the runner cannot load the model, `RuntimeError` for other runner errors.
+- **`unload()`**: Unloads a `llamacpp:` model from the llama.cpp runner and frees its memory, for example to make room for another model. The runner is shared by all the Bricks of the app, so the model is unloaded for every Brick that uses it; the next `chat()` (or `init()`) loads it again. An active streaming response of the Brick is stopped first. On a `genie:` model it only logs a warning. Raises `LocalModelError` when the runner does not unload the model.
 - **`chat(message, images=None, reasoning_effort=None)`**: Sends a message (with optional image file paths or raw bytes) and returns the complete response string. Blocks until generation is finished. `reasoning_effort` optionally sets how much a reasoning model thinks before answering, as a discrete level or an integer token budget, when the local runner supports it.
 - **`chat_stream(message, images=None)`**: Returns a generator yielding response tokens as they arrive.
 - **`stop_stream()`**: Interrupts an active streaming generation.

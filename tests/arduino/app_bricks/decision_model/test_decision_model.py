@@ -29,6 +29,7 @@ from arduino.app_bricks.decision_model import (
     Score,
     ScoreAnswer,
 )
+from arduino.app_internal.core.llamacpp_router import RouterError, RunnerUnreachableError
 from arduino.app_utils import App
 
 MODULE = "arduino.app_bricks.decision_model.decision_model"
@@ -118,10 +119,26 @@ def runner(monkeypatch, sleeps):
                 return outcome
             return FakeResponse(json_data={"data": [{"id": MODEL_NAME}]})
 
+        # The model load and unload API of the router
+        router_calls: list[tuple] = []
+        router_error: Exception | None = None
+
+        def load_model(self, router_url, model, timeout):
+            self.router_calls.append(("load", router_url, model, timeout))
+            if self.router_error:
+                raise self.router_error
+
+        def unload_model(self, router_url, model, timeout):
+            self.router_calls.append(("unload", router_url, model, timeout))
+            if self.router_error:
+                raise self.router_error
+
     fake = Runner()
     monkeypatch.setattr(f"{MODULE}.resolve_address", lambda host: "127.0.0.1")
     monkeypatch.setattr(f"{MODULE}.requests.post", fake.post)
     monkeypatch.setattr(f"{MODULE}.requests.get", fake.get)
+    monkeypatch.setattr(f"{MODULE}.load_model", fake.load_model)
+    monkeypatch.setattr(f"{MODULE}.unload_model", fake.unload_model)
     fake.sleeps = sleeps
     return fake
 
@@ -726,8 +743,41 @@ def test_list_models_returns_empty_on_other_failures_without_retrying(brick, run
 
 
 # ---------------------------------------------------------------------------
-# start(): warm-up
+# start(): load and warm-up, unload()
 # ---------------------------------------------------------------------------
+
+
+def test_start_loads_the_model_through_the_router_then_warms_it_up(brick, runner):
+    runner.responses = [answers_response(ready={"noul": 0.5})]
+
+    brick.start()
+
+    assert runner.router_calls == [("load", BASE_URL, MODEL_NAME, dm.WARMUP_TIMEOUT_S)]
+    assert len(runner.posts) == 1
+
+
+def test_start_raises_with_a_hint_when_the_router_cannot_load_the_model(brick, runner):
+    runner.router_error = RouterError("The llama.cpp models runner failed to load model 'vllm-d3-edge-Q8_0' (exit code 1).")
+
+    with pytest.raises(DecisionModelError, match=r"exit code 1") as info:
+        brick.start()
+
+    assert "Download the model" in info.value.hint
+    assert runner.posts == [], "no warm-up request after a failed load"
+
+
+def test_unload_unloads_the_model_through_the_router(brick, runner):
+    brick.unload()
+
+    assert runner.router_calls == [("unload", BASE_URL, MODEL_NAME, dm.UNLOAD_TIMEOUT_S)]
+
+
+def test_unload_raises_with_a_hint_when_the_router_does_not_unload_the_model(brick, runner):
+    runner.router_error = RouterError("Model 'vllm-d3-edge-Q8_0' was still loaded 300 s after the unload request.")
+
+    with pytest.raises(DecisionModelError, match="still loaded") as info:
+        brick.unload()
+    assert info.value.hint
 
 
 def test_start_warms_up_with_a_noul_question_and_a_long_timeout(brick, runner):
@@ -757,9 +807,11 @@ def test_start_raises_when_the_model_cannot_be_loaded(brick, runner):
 
 
 def test_start_raises_when_the_runner_is_unreachable(brick, runner):
-    runner.responses = [requests.ConnectionError()]
-    with pytest.raises(DecisionModelError, match="Cannot reach"):
+    runner.router_error = RunnerUnreachableError("Cannot reach the llama.cpp models runner at http://127.0.0.1:9999/models")
+
+    with pytest.raises(DecisionModelError, match="Cannot reach") as info:
         brick.start()
+    assert "arduino:llamacpp service is running" in info.value.hint
 
 
 # ---------------------------------------------------------------------------
