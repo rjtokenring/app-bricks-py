@@ -4,8 +4,8 @@
 
 ARG REGISTRY
 ARG BASE_IMAGE_VERSION=latest
-ARG LLAMA_CPP_URL=https://github.com/arduino/app-bricks-py/releases/download/llamacpp%2F20261201/llamacpp-hexagon-20261201.tar.gz
-ARG LLAMA_CPP_DIGEST=sha256:d5d5db5c46a904827ad79d83d460c14b918ae6c232f91c4430d932c5c48f49cc
+ARG LLAMA_CPP_URL=https://github.com/arduino/app-bricks-py/releases/download/llamacpp%2F20261209/llamacpp-hexagon-20261209.tar.gz
+ARG LLAMA_CPP_DIGEST=sha256:9666e6e0803a49e0989e6c8a47674474dac23c0ac88cbe6105376822b6f4c2d4
 
 FROM ghcr.io/astral-sh/uv:0.13.0@sha256:cdc6093146eb3ff6a40107b38f008b789e050e77ad87865e381d9917da55a168 AS uv
 
