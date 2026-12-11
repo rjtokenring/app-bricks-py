@@ -3112,3 +3112,30 @@ models:
     deployment:
       handler: "ai-hub-handler"
       pre-loaded: true
+ - "llamacpp:LightOnOCR-3-0.8B.Q4_K_M-multimodal":
+    name : "LightOnOCR 3 0.8B"
+    description: >-
+      LightOnOCR 3 0.8B is a compact vision-language model developed by LightOn for optical character recognition.
+      It reads printed text in many languages, accents included, and returns every block of text in reading order
+      with its position in the image.
+    supported_boards: ["ventunoq"]
+    bricks:
+      - id: "arduino:ocr"
+        model_configuration:
+          GGML_HEXAGON_DEVICES: 1
+          LLAMA_ARG_IMAGE_MAX_TOKENS: 1024
+    deployment:
+      handler: "hf-handler"
+      platforms:
+        - ventunoq:
+            variables:
+              model_url: "https://huggingface.co/mradermacher/LightOnOCR-3-0.8B-GGUF/blob/d76992384e501892b4e37bd55020d762d30b5b37/LightOnOCR-3-0.8B.Q4_K_M.gguf"
+              model_mmproj_url: "https://huggingface.co/mradermacher/LightOnOCR-3-0.8B-GGUF/blob/d76992384e501892b4e37bd55020d762d30b5b37/LightOnOCR-3-0.8B.mmproj-f16.gguf"
+              models_repository: "llamacpp"
+              model_directory: "mradermacher/LightOnOCR-3-0.8B-GGUF"
+    metadata:
+      model_size_mb: 701
+      model_parameters: "0.8B"
+      source: "huggingface"
+      source-model-id: "LightOnOCR-3-0.8B-GGUF"
+      source-model-url: "https://huggingface.co/mradermacher/LightOnOCR-3-0.8B-GGUF"

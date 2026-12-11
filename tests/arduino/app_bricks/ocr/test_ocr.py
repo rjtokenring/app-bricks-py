@@ -9,7 +9,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+import yaml
 
+from arduino.app_bricks import ocr as ocr_module
 from arduino.app_bricks.ocr import OCR, OcrError, OcrResult, TextDetection
 
 
@@ -89,8 +91,6 @@ class FakeConnection:
 
 def _make_ocr(monkeypatch: pytest.MonkeyPatch, **kwargs) -> OCR:
     """Return an OCR instance with infrastructure mocked out."""
-    fake_compose = {"services": {"ocr": {}}}
-    monkeypatch.setattr("arduino.app_bricks.ocr.load_brick_compose_file", lambda cls: fake_compose)
     monkeypatch.setattr("arduino.app_bricks.ocr.resolve_address", lambda host: "127.0.0.1")
     return OCR(**kwargs)
 
@@ -120,12 +120,19 @@ def test_constructor_resolves_runner_endpoints(ocr: OCR):
     assert ocr._ws_recv_url == "ws://127.0.0.1:5001"
 
 
-def test_constructor_rejects_a_compose_without_services(monkeypatch: pytest.MonkeyPatch):
-    """No service to talk to: the brick says so instead of failing later on a missing host."""
-    monkeypatch.setattr("arduino.app_bricks.ocr.load_brick_compose_file", lambda cls: {"services": {}})
-    monkeypatch.setattr("arduino.app_bricks.ocr.resolve_address", lambda host: host)
-    with pytest.raises(RuntimeError):
-        OCR()
+def test_easyocr_runner_is_a_service_started_only_for_easyocr():
+    """The EasyOCR runner loads its models on the NPU when it starts: an app reading with another model must not start it."""
+    brick_dir = Path(ocr_module.__file__).parent
+    service_dir = brick_dir.parents[1] / "app_services" / "easyocr"
+    assert not (brick_dir / "brick_compose.yaml").exists(), "a brick compose file is started whatever the model"
+
+    service_config = yaml.safe_load((service_dir / "service_config.yaml").read_text())
+    brick_config = yaml.safe_load((brick_dir / "brick_config.yaml").read_text())
+    assert {"id": service_config["service_id"], "when": {"model": "easy-ocr"}} in brick_config["requires_services"]
+    assert brick_config["model"] == "easy-ocr"
+
+    services = yaml.safe_load((service_dir / "service_compose.yaml").read_text())["services"]
+    assert list(services) == [ocr_module._RUNNER_HOST], "the brick reaches the runner by its service name"
 
 
 # ---------------------------------------------------------------------------
@@ -135,14 +142,14 @@ def test_constructor_rejects_a_compose_without_services(monkeypatch: pytest.Monk
 
 def test_encode_image_accepts_numpy_arrays():
     frame = np.zeros((8, 8, 3), dtype=np.uint8)
-    encoded, scale = OCR._encode_image(frame)
+    encoded, scale, _ = OCR._encode_image(frame)
     data = base64.b64decode(encoded)
     assert data[:2] == b"\xff\xd8"  # JPEG magic number
     assert scale == (1.0, 1.0)
 
 
 def test_encode_image_sends_small_encoded_bytes_untouched():
-    encoded, scale = OCR._encode_image(_JPEG)
+    encoded, scale, _ = OCR._encode_image(_JPEG)
     assert base64.b64decode(encoded) == _JPEG  # no recompression when it already fits
     assert scale == (1.0, 1.0)
 
@@ -163,7 +170,7 @@ def test_encode_image_downscales_large_arrays_to_the_max_side():
     frame = np.zeros((3024, 4032, 3), dtype=np.uint8)
     frame[..., 2] = np.linspace(0, 255, 4032, dtype=np.uint8)[None, :]
 
-    encoded, (scale_x, scale_y) = OCR._encode_image(frame)
+    encoded, (scale_x, scale_y), _ = OCR._encode_image(frame)
 
     sent = _decode(encoded)
     assert sent.shape[:2] == (1536, 2048)  # longest side capped, aspect ratio kept
@@ -176,7 +183,7 @@ def test_encode_image_downscales_large_encoded_files(tmp_path: Path):
     image_file = tmp_path / "big.jpg"
     image_file.write_bytes(big)
 
-    encoded, (scale_x, scale_y) = OCR._encode_image(image_file)
+    encoded, (scale_x, scale_y), _ = OCR._encode_image(image_file)
 
     assert base64.b64decode(encoded) != big
     assert _decode(encoded).shape[:2] == (1024, 2048)
@@ -193,13 +200,13 @@ def test_encode_image_handles_png_with_alpha_and_greyscale():
     small_rgba = _png_bytes(np.full((8, 8, 4), (10, 20, 30, 0), np.uint8))
     small_grey = _png_bytes(np.full((8, 8), 200, np.uint8))
     for data in (small_rgba, small_grey):
-        encoded, scale = OCR._encode_image(data)
+        encoded, scale, _ = OCR._encode_image(data)
         assert base64.b64decode(encoded) == data  # small PNGs travel untouched
         assert scale == (1.0, 1.0)
         assert _decode(encoded).shape == (8, 8, 3)  # the runner decodes them as BGR
 
     big_rgba = _png_bytes(np.full((2200, 3000, 4), (10, 20, 30, 128), np.uint8))
-    encoded, (scale_x, scale_y) = OCR._encode_image(big_rgba)
+    encoded, (scale_x, scale_y), _ = OCR._encode_image(big_rgba)
     assert base64.b64decode(encoded)[:2] == b"\xff\xd8"  # downscaled ones are re-encoded as JPEG
     assert _decode(encoded).shape[:2] == (1502, 2048)
     assert (scale_x, scale_y) == pytest.approx((2048 / 3000, 1502 / 2200))
@@ -207,7 +214,7 @@ def test_encode_image_handles_png_with_alpha_and_greyscale():
 
 def test_encode_image_accepts_greyscale_and_bgra_arrays():
     for frame in (np.full((8, 8), 200, np.uint8), np.full((8, 8, 4), (10, 20, 30, 255), np.uint8)):
-        encoded, scale = OCR._encode_image(frame)
+        encoded, scale, _ = OCR._encode_image(frame)
         assert _decode(encoded).shape == (8, 8, 3)
         assert scale == (1.0, 1.0)
 
@@ -217,7 +224,7 @@ def test_encode_image_keeps_the_payload_under_the_runner_limit():
     rng = np.random.default_rng(0)
     frame = rng.integers(0, 256, size=(1536, 2048, 3), dtype=np.uint8)
 
-    encoded, (scale_x, scale_y) = OCR._encode_image(frame)
+    encoded, (scale_x, scale_y), _ = OCR._encode_image(frame)
 
     assert 4 * ((len(base64.b64decode(encoded)) + 2) // 3) <= 1_000_000
     sent = _decode(encoded)

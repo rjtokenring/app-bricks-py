@@ -206,7 +206,7 @@ setup:
 
 * a **different `soc_id`** rejects the binary outright, with an `ERROR` line naming both
   SoCs: HTP code compiled for one SoC does not run on another. The same SoC on a board from
-  another vendor has the same `soc_id`, so it passes. The brick's compose file mounts
+  another vendor has the same `soc_id`, so it passes. The compose file of the `arduino:easyocr` service mounts
   `/sys/devices/soc0` read-only into the container for this check; without it the runner
   logs that the SoC cannot be identified and loads the binary unchecked;
 * every other difference is logged by name and the binary is still loaded
@@ -217,7 +217,7 @@ A binary QNN itself rejects is deleted and recompiled, and if it cannot be delet
 then on.
 
 Without a usable binary the first start of a container pays the compile, well past the
-brick's 30 s connection timeout and the compose healthcheck. That is the failure mode a
+OCR brick's 30 s connection timeout and the compose healthcheck. That is the failure mode a
 fingerprint mismatch must never degrade into silently; see the section above for what
 invalidates the binaries.
 

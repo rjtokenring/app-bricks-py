@@ -114,7 +114,7 @@ DEFAULT_QNN_OPTIONS = {
 # Where Linux exposes the SoC identity. A context binary is HTP code for the architecture
 # and VTCM of the SoC it was compiled on, so the SoC is part of its fingerprint and checked
 # before loading. Inside the container this directory has to be mounted from the host (the
-# brick's compose file does); EASYOCR_SOC_SYSFS points elsewhere for tests.
+# compose file of the arduino:easyocr service does); EASYOCR_SOC_SYSFS points elsewhere for tests.
 SOC_SYSFS_DIR = "/sys/devices/soc0"
 
 # Compile-time provider options: a context binary is only valid for the exact values it

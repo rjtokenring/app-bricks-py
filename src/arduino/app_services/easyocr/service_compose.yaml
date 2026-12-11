@@ -1,5 +1,5 @@
 services:
-  ocr:
+  ocr-runner:
     image: ${DOCKER_REGISTRY_BASE:-ghcr.io/arduino/}app-bricks/ocr-runner:__BRICKS_RELEASE_VERSION__
     # No video feed: the pipeline produces text metadata only, so the MJPEG output
     # (and its port) is not enabled at all.
@@ -22,7 +22,7 @@ services:
       # binary that was built for a different SoC than the one it is running on.
       - /sys/devices/soc0:/sys/devices/soc0:ro
     healthcheck:
-      test: [ "CMD-SHELL", "nc -zv ocr 5001 || exit 1" ]
+      test: [ "CMD-SHELL", "nc -zv ocr-runner 5001 || exit 1" ]
       interval: 1s
       timeout: 2s
       retries: 30

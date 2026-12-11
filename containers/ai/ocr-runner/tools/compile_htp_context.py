@@ -39,7 +39,7 @@ On the target board, with the NPU reachable. Either directly:
     python tools/compile_htp_context.py
 
 or inside the runner image, so the QAIRT is exactly the one that will run in production
-(devices and mounts are the ones from the brick's compose file):
+(devices and mounts are the ones from the compose file of the arduino:easyocr service):
 
     docker run --rm -it \\
         --device /dev/dma_heap/system --device /dev/fastrpc-cdsp \\

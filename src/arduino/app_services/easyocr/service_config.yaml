@@ -1,0 +1,7 @@
+service_id: arduino:easyocr
+name: EasyOCR text recognition service
+description: |
+  EasyOCR text recognition service reads the text visible in images with the EasyOCR models, accelerated on the board's NPU.
+category: ai
+supported_boards: ["ventunoq"]
+supported_model_types: ["easy-ocr"]

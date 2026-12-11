@@ -1,9 +1,9 @@
 # OCR Brick
 
-This OCR brick extracts the text visible in an image using the EasyOCR model
-accelerated on the board's NPU. Given an image it returns the recognized text
-in reading order, along with the position and confidence of every detected
-text region.
+This OCR brick extracts the text visible in an image, accelerated on the board's
+NPU, with the EasyOCR model (the default) or the LightOnOCR model. Given an image
+it returns the recognized text in reading order, along with the position and
+confidence of every detected text region.
 
 The API is a single blocking call:
 
@@ -87,7 +87,40 @@ sideways = ocr.extract_text("assets/page.jpg", rotation=90)  # text running top 
 label = ocr.extract_text("assets/label.jpg", single_line=False)  # one piece of text per line
 ```
 
-Image size: the model looks at the whole image scaled to 800x608, so a piece of
+## Models
+
+The model is the `model` of the brick in `app.yaml`. The code does not change
+with the model: `extract_text` returns the same `OcrResult`.
+
+- `easy-ocr` (default), EasyOCR: one detection per word or line of text, with a
+  polygon that follows slanted text. It reads English text without accents.
+  `allowlist` and `rotation` apply to this model.
+- `llamacpp:LightOnOCR-3-0.8B.Q4_K_M-multimodal`, LightOnOCR 3 0.8B, a vision-language model
+  for OCR on the llama.cpp runner:
+
+  ```yaml
+  bricks:
+    - arduino:ocr:
+      model: llamacpp:LightOnOCR-3-0.8B.Q4_K_M-multimodal
+  ```
+
+  It reads accented text and many languages, small text in large frames, and
+  text in any orientation without `rotation`, which it ignores. Each detection
+  is one block of text (a title, a paragraph, a line of a receipt), its
+  `polygon` is the axis-aligned box of the block, and a table comes as one
+  detection holding HTML `<table>` markup. The text of a block can carry
+  Markdown markup, such as `#` before a heading or backticks around code. The `confidence` of a block is the
+  geometric mean of the probabilities of its tokens. A picture with no text in
+  it can come back with a description of the picture as its text. The model
+  writes the text token by token, so a full page takes longer than a label:
+  the default `timeout` of this model is 60 seconds. `allowlist` is not
+  supported: the brick raises `ValueError` when it is set.
+
+Of the llama.cpp models, the brick reads with the LightOnOCR 3 family, in any
+quantization (`llamacpp:LightOnOCR-3-...`). With another llama.cpp model the
+brick raises `OcrError` when it is created.
+
+Image size: EasyOCR looks at the whole image scaled to 800x608, so a piece of
 text has to be reasonably large in the frame to be found, roughly at least 1.5% of
 the image height (a whole A4 page photographed from afar is beyond it: crop or get
 closer). Sending more pixels does not change that, so the brick downscales images
