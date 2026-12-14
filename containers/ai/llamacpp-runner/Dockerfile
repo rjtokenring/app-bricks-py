@@ -4,8 +4,8 @@
 
 ARG REGISTRY
 ARG BASE_IMAGE_VERSION=latest
-ARG LLAMA_CPP_URL=https://github.com/arduino/app-bricks-py/releases/download/llamacpp%2F20261211/llamacpp-cpu-20261211.tar.gz
-ARG LLAMA_CPP_DIGEST=sha256:889b2ebe844e8314da0bb996c27a19c6284a45516194ef8f73f5500b549e43e9
+ARG LLAMA_CPP_URL=https://github.com/arduino/app-bricks-py/releases/download/llamacpp%2F20261214/llamacpp-cpu-20261214.tar.gz
+ARG LLAMA_CPP_DIGEST=sha256:bc6f01310207f20e8db6b49e27867c3012fa6c132f674791ea7e060ab8770429
 
 FROM ghcr.io/astral-sh/uv:0.13.0@sha256:cdc6093146eb3ff6a40107b38f008b789e050e77ad87865e381d9917da55a168 AS uv
 
