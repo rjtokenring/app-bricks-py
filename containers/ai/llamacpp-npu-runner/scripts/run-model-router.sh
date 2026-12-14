@@ -60,10 +60,11 @@ fi
 
 # Number of Hexagon sessions required by the installed models, sized for the context the
 # server will actually run at: more than 1 means at least one model too big for a session.
-# When the models cannot be sized at all, every session is configured: too many only
-# cost throughput, too few a model that does not load.
-MAX_SESSIONS=4
-DETECTED_NDEV="$(size_models --print-ndev "${EFFECTIVE_CTX_SIZE}" "${MAX_SESSIONS}")"
+# When the models cannot be sized at all, four sessions are configured: the eighteen
+# models of the 2026-09-21 board run loaded on four or fewer, and two resident models
+# still stay within the eight free cDSP context banks (see ../SESSION_ALLOCATION.md).
+FALLBACK_NDEV=4
+DETECTED_NDEV="$(size_models --print-ndev "${EFFECTIVE_CTX_SIZE}" "${FALLBACK_NDEV}")"
 
 # Build --device argument from GGML_HEXAGON_DEVICES (which accepts a session count, like
 # the GGML_HEXAGON_NDEV it replaced — still honored for older app configs), falling back

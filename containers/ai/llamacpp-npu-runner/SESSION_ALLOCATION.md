@@ -3,7 +3,8 @@
 How many Hexagon (NPU) sessions a model needs, how that was measured, and how
 [`scripts/configure-llamacpp.py`](scripts/configure-llamacpp.py) decides it.
 
-A session is one DSP protection domain — `HTP0`..`HTP3`, four of them per process.
+A session is one DSP protection domain — `HTP0`..`HTP5`, at most six for one server
+([Beyond four sessions](#beyond-four-sessions)).
 `llama-server` spreads a model over the sessions it is given layer by layer: each session
 holds the weights of its layers, the slice of the KV cache belonging to them, its own
 compute buffer and, from two sessions up, a copy of the compute buffer of the session
@@ -18,6 +19,7 @@ on disk alone.
 - [How a model uses a session](#how-a-model-uses-a-session)
 - [Where the limit is](#where-the-limit-is)
 - [The sizing rule](#the-sizing-rule)
+- [Beyond four sessions](#beyond-four-sessions)
 - [A quantized KV cache](#a-quantized-kv-cache)
 - [Method](#method)
 
@@ -47,7 +49,7 @@ on disk alone.
   it out, which only worked because its 1800 MiB budget absorbed it by accident.
 - **The rule:** the smallest session count whose busiest session, compute buffers included,
   stays under 85% of the address space (2664 MiB), then halve the context until no model
-  needs all four sessions. It never asks for fewer sessions than a load was seen to succeed
+  needs all six sessions. It never asks for fewer sessions than a load was seen to succeed
   on, and 85% is the largest fraction for which that holds.
 - **A quantized KV cache would take a session off the KV-heavy models, but it is not
   enabled:** on a model whose layers share a cache, splitting it across sessions corrupts
@@ -224,9 +226,9 @@ does not cover, measured on NVIDIA-Nemotron-3.5-Bolt-E4B on 21linux (2026-11-24,
 
 gemma-4-E2B does not load on two sessions either. So the server is given the fewest
 sessions that hold the hungriest model and keep together the shared layers of every model
-that needs more than one, and every session when no count below four does — the Q8_K_XL
-sizes to three and runs on four at 16k. The context cap still looks at size only. A
-one-session model takes no part: the count is server-wide and no count above one keeps
+that needs more than one. When no count below six does, the server gets the hungriest
+model's count, at least the four the Q8_K_XL was measured to load on: it sizes to three and
+runs on four at 16k. The context cap still looks at size only. A one-session model takes no part: the count is server-wide and no count above one keeps
 gemma-4-E2B together.
 
 ### Compute buffers
@@ -384,9 +386,9 @@ Read with the chunk in mind:
   that was busy moments ago.
 - **The fourth session had the least margin.** Two 8B models at 16k failed there with a KV
   cache of 512 MiB a session — whole 512 MiB chunks — one of them after passing once, and
-  the two are the same architecture with identical tensor shapes. Needing four sessions is
-  still treated as a reason to shrink the context rather than as an allocation to make: it
-  is where the evidence is thinnest.
+  the two are the same architecture with identical tensor shapes. Needing every session
+  is still treated as a reason to shrink the context rather than as an allocation to make:
+  it is where the evidence is thinnest.
 
 ## The sizing rule
 
@@ -398,11 +400,11 @@ npu_bytes(ctx) = npu_weight_bytes + kv_cache_bytes(ctx) + recurrent_state
 compute        = n_ubatch × 0.6 MiB
 session_bytes  = npu_bytes(ctx) × (ceil(n_layer / sessions) + 1) / n_layer
                + compute + (compute if sessions > 1)
-sessions       = min n <= 4 such that session_bytes <= 0.85 × 3134 MiB
+sessions       = min n <= 6 such that session_bytes <= 0.85 × 3134 MiB
 ```
 
-Then, because needing all four sessions is where the margin and the evidence are thinnest,
-it halves the context until no model needs the fourth — down to a floor of 4096.
+Then, because needing every session is where the margin and the evidence are thinnest,
+it halves the context until no model needs the sixth — down to a floor of 4096.
 
 ### The budget
 
@@ -459,10 +461,12 @@ What changes for a board:
   under the previous build, is 2731 MiB and two sessions under the one that repacks the
   K-quants — measured: over budget on one, 9 loads in 9 on two at 16k. gemma-4-E2B stays on
   one, its busiest session about 1750 MiB all in at `n_ubatch` 1024.
-- **The 8B models are served as before: 8k on three sessions.** At 16k they need four
-  (82-84% of the budget), so the context is halved, and at 8k three hold them at 87-88%.
-- **granite-4.2-8b and gemma-4-12b still need four at 16k**, so a board carrying either still
-  gets its context capped, to 8k and 4k.
+- **The 8B models keep 16k, on four sessions** (82-84% of the budget). With four sessions
+  the most there were, the context was halved to 8k on three; at 32k they need all six,
+  so the context comes back to 16k.
+- **gemma-4-12b gets five sessions at 16k**, where its 2871 MiB a session on four is over the
+  budget; granite-4.2-8b stays on four. Under the four-session limit both had their context
+  capped, to 4k and 8k.
 - **`n_ubatch` is an axis now.** At 1024 the compute allowance is 614 MiB a session and 1229
   on two or more, which puts gemma-4-E4B on three sessions; the service runs 512, where
   it is on two.
@@ -512,6 +516,43 @@ bump should check both against the server log: `CPU_ONLY_TYPES`, the quantizatio
 backend does not repack (against the `HTP model buffer size` lines), and
 `COMPUTE_BYTES_PER_UBATCH_TOKEN`, the compute allowance (against the `sched_reserve: HTPn
 compute buffer size` lines).
+
+## Beyond four sessions
+
+Until fastrpc 1.0.7 the userspace library opened at most four sessions per process: a fifth
+failed with `0x73`. 1.0.9, which `qairt-common-base` builds since 2026-12-11, leaves the
+count to the kernel, and there a session is one of the cDSP's SMMU context banks — one
+`compute-cb` node of the device tree each, a pool shared by every process on the board,
+each bank a 32-bit address window of its own. The VENTUNO Q has ten (`compute-cb@1`..`@8`,
+`@11`, `@12`). System services hold some of them (`cdsprpcd`, and `cam-server` by earlier
+notes); that they hold two is inferred from the eight one server could open, not counted.
+
+Measured on 21q on 2026-12-14 (kernel 6.8.0-1096-qcom, the runner image built with 1.0.9,
+`GGML_HEXAGON_MBUF=256,256`, `n_ubatch` 512, one `llama-server` started by hand with the
+service environment, one attempt per configuration):
+
+| Model | Context | Sessions | Busiest session | Outcome |
+|---|---|:---:|---|---|
+| gemma-4-E4B | 16k | 5, 6, 8 | — | loads, 200 greedy tokens byte-identical over three requests |
+| gemma-4-E4B | 16k | 9 | — | **the board hung** (no ping, no ARP) and had to be power-cycled |
+| Qwen3-8B Q4_0 | 32k | 6 | 1957 MiB | loads, 8.7 tok/s |
+| Qwen3-8B Q4_0 | 32k | 5 | 2188 MiB | loads, 8.6 tok/s |
+
+Each open session showed up as one descriptor on `/dev/fastrpc-cdsp`, and the memory went
+back to its baseline after every graceful stop. The kernel answers `-EBUSY` once the pool is
+empty; why the ninth session hung the board instead is not known.
+
+So a server is given at most six (`MAX_SESSIONS`), which leaves two context banks to the
+other NPU users. **The count is per server, not per model**: every model the router keeps
+resident runs in a child process that opens all of them, so `LLAMA_ARG_MODELS_MAX=2` with
+two models loaded over five or six sessions asks the pool for more than it holds.
+
+What the RAM allows is the other limit: the DSP buffers are system memory, and Qwen3-8B at
+32k on six sessions had 12.4 of the board's 15.3 GB in use. The context cap at the sixth
+session keeps a model away from that edge.
+
+Not measured yet through the router: the 8B models at 16k on four sessions under `256,256`
+(under MBUF 512 that cell was flaky) and gemma-4-12b at 16k on five.
 
 ## A quantized KV cache
 

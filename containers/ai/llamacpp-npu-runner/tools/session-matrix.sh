@@ -16,7 +16,7 @@
 #   OUTDIR           where results and logs go (default ./session-matrix)
 #   SETTLE           idle seconds before each trial (default 60, see below)
 #   CTX_SIZES        context sizes to walk (default "4096 8192 16384")
-#   MAX_SESSIONS     largest session count to try (default 4)
+#   MAX_SESSIONS     largest session count to try (default 6)
 #   LLAMACPP_PREFIX  passed through to session-trial.sh
 set -u
 
@@ -30,7 +30,7 @@ OUTDIR="${OUTDIR:-./session-matrix}"
 # what back-to-back loads see, which is also what the router does when it swaps models.
 SETTLE="${SETTLE:-60}"
 CTX_SIZES="${CTX_SIZES:-4096 8192 16384}"
-MAX_SESSIONS="${MAX_SESSIONS:-4}"
+MAX_SESSIONS="${MAX_SESSIONS:-6}"
 
 TRIAL="$(dirname "$(readlink -f "$0")")/session-trial.sh"
 RESULTS="$OUTDIR/results.txt"
