@@ -427,7 +427,7 @@ def test_a_model_without_shared_kv_layers_is_never_stranded(tmp_path):
     assert not any(shape.strands_shared_layers(count) for count in range(1, configure_llamacpp.MAX_SESSIONS + 1))
 
 
-def test_the_q8_nemotron_runs_on_every_session_at_the_requested_context(tmp_path, monkeypatch, capsys):
+def test_the_q8_nemotron_runs_on_four_sessions_at_the_requested_context(tmp_path, monkeypatch, capsys):
     """UD-Q8_K_XL sizes to three sessions (2507 MiB), which split its shared layers from
     their cache and never loaded; four loaded at 16k, and the context stays where it was
     asked: it is the split, not the size, that rules out three."""
@@ -435,14 +435,15 @@ def test_the_q8_nemotron_runs_on_every_session_at_the_requested_context(tmp_path
     nemotron_bolt_e4b(tmp_path / "nemotron-q8.gguf", weight_mib=4942)
     models = configure_llamacpp.find_models(tmp_path)
 
-    assert detect_hexagon_sessions(models, 16384) == configure_llamacpp.MAX_SESSIONS
+    assert detect_hexagon_sessions(models, 16384) == 4
     assert detect_ctx_size(models, 16384) == 16384
     assert "nemotron-q8: 3 sessions would split its shared KV layers from their cache" in capsys.readouterr().err
 
 
 def test_a_model_needing_three_sessions_moves_the_nemotron_to_four_not_three(tmp_path, monkeypatch):
     """The hungriest model alone would set three sessions, the one count the Nemotron
-    cannot load on."""
+    cannot load on; every count above it strands the shared layers too, so the server
+    gets the four it was measured to load on."""
     monkeypatch.delenv("LLAMA_ARG_UBATCH", raising=False)
     nemotron_bolt_e4b(tmp_path / "nemotron-q4.gguf", weight_mib=3299)
     attention_model(tmp_path / "big.gguf", layers=32, weight_mib=4000)
@@ -451,6 +452,20 @@ def test_a_model_needing_three_sessions_moves_the_nemotron_to_four_not_three(tmp
     assert detect_hexagon_sessions({"nemotron-q4": models["nemotron-q4"]}, 4096) == 2
     assert detect_hexagon_sessions({"big": models["big"]}, 4096) == 3
     assert detect_hexagon_sessions(models, 4096) == 4
+
+
+def test_gemma_4_e4b_next_to_an_8b_model_keeps_the_8b_count(tmp_path, monkeypatch):
+    """gemma-4-E4B (two sessions) has its shared KV layers stranded on every count from
+    three up, and the 8B needs four at 16k: the stranded fallback is the four that loaded,
+    not every session there is, which would double the context banks two resident
+    models hold."""
+    monkeypatch.delenv("LLAMA_ARG_UBATCH", raising=False)
+    shared_kv_gemma(tmp_path / "e4b.gguf", layers=42, shared=18, k_layers=24, full_every=6, weight_mib=2696)
+    attention_model(tmp_path / "qwen3-8b.gguf", layers=36, weight_mib=4226)
+    models = configure_llamacpp.find_models(tmp_path)
+
+    assert detect_hexagon_sessions({"e4b": models["e4b"]}, 16384) == 2
+    assert detect_hexagon_sessions(models, 16384) == 4
 
 
 def test_a_one_session_gemma_leaves_the_count_to_the_others(tmp_path, monkeypatch):
@@ -724,18 +739,34 @@ def test_a_model_that_cannot_be_read_is_sized_by_its_file_size(tmp_path, capsys)
 
 
 def test_the_file_size_fallback_reproduces_the_tables_it_came_from():
-    """The thresholds the runner shipped before headers were read, unchanged."""
+    """The thresholds the runner shipped before headers were read, unchanged. Their top
+    count was four, every session there was then: it stays every session, which is what
+    makes the context cap fire for a big model whose header cannot be read."""
 
     def sizing(gigabytes):
         return configure_llamacpp.FileSizeSizing("some-model", int(gigabytes * 10**9))
 
+    every = configure_llamacpp.MAX_SESSIONS
     assert sizing(0.5).sessions_needed(16384) == 1
     assert sizing(2.4).sessions_needed(16384) == 3
-    assert sizing(4.8).sessions_needed(16384) == 4
+    assert sizing(4.8).sessions_needed(16384) == every
     # the small-context table is more generous, as it was
     assert sizing(2.4).sessions_needed(4096) == 1
     assert sizing(4.8).sessions_needed(4096) == 3
-    assert sizing(5.5).sessions_needed(4096) == 4
+    assert sizing(5.5).sessions_needed(4096) == every
+
+
+def test_a_big_model_with_an_unreadable_header_still_has_its_context_capped(tmp_path, monkeypatch):
+    """Sized by its file, a 4.8 GB model needs every session at 16k, as before: the
+    context comes down to the floor, where the small-context table gives it three."""
+    gguf = tmp_path / "big.gguf"
+    gguf.write_bytes(b"not a gguf file")
+    sized_by_file = configure_llamacpp.FileSizeSizing
+    monkeypatch.setattr(configure_llamacpp, "FileSizeSizing", lambda name, _: sized_by_file(name, int(4.8 * 10**9)))
+    models = {"big": {"model": str(gguf)}}
+
+    assert detect_ctx_size(models, 16384) == configure_llamacpp.MIN_CTX_SIZE
+    assert detect_hexagon_sessions(models, configure_llamacpp.MIN_CTX_SIZE) == 3
 
 
 def test_the_file_size_fallback_keeps_the_gemma_pins(tmp_path, capsys):
@@ -1139,14 +1170,21 @@ BOARD_2026_09_21 = {
 }
 
 
+# Models that loaded on a count whose busiest session the rule puts over the budget, and
+# the count it asks for instead. gemma-4-12b held 2871 MiB a session on four, which was
+# every session there was when it was measured.
+SIZED_ABOVE_THE_COUNT_THAT_LOADED = {"gemma-4-12b-it-qat-q4_0": 5}
+
+
 @pytest.mark.parametrize("name", sorted(BOARD_2026_09_21))
 def test_the_rule_asks_for_the_count_the_board_loaded_on(name, monkeypatch):
     """The whole rule against the hardware: every one of the 18 models loaded and
-    generated at 16k on exactly this count."""
+    generated at 16k on this count, and the rule asks for exactly it but where the count
+    that loaded is over the budget (SIZED_ABOVE_THE_COUNT_THAT_LOADED)."""
     monkeypatch.delenv("LLAMA_ARG_UBATCH", raising=False)
     shape, loaded = BOARD_2026_09_21[name]
 
-    assert shape.sessions_needed(16384) == loaded
+    assert shape.sessions_needed(16384) == SIZED_ABOVE_THE_COUNT_THAT_LOADED.get(name, loaded)
 
 
 def test_the_9b_is_kept_off_the_three_sessions_that_never_loaded(monkeypatch):
@@ -1214,15 +1252,45 @@ def test_models_that_share_a_gguf_read_its_header_once(tmp_path, monkeypatch, ca
 
 
 def test_detect_ctx_size_halves_the_context_until_the_models_fit(tmp_path, capsys):
-    """A model that needs every session at 16k gets 8k instead — measured behaviour
-    for the 8B models, which load on three sessions at 8k and on none at 16k."""
-    models = _install(tmp_path, big=(32, 3739))
+    """A model that needs every session at 16k gets 8k instead, where five hold it."""
+    models = _install(tmp_path, big=(32, 6500))
 
     assert detect_ctx_size(models, 16384) == 8192
+    assert detect_hexagon_sessions(models, 8192) == 5
 
     diagnostics = capsys.readouterr().err
-    assert "needs 4 sessions to hold 16384 tokens" in diagnostics
+    assert "needs 6 sessions to hold 16384 tokens" in diagnostics
     assert "capping the context to 8192" in diagnostics
+
+
+def test_a_model_over_budget_on_four_sessions_gets_five_and_keeps_its_context(tmp_path):
+    """fastrpc 1.0.9 lifted the four-session limit of one process (21q, 2026-12-14: one
+    server held eight), so a model four sessions cannot hold is spread over five rather
+    than losing half of its context."""
+    models = _install(tmp_path, big=(36, 5500))
+
+    assert detect_ctx_size(models, 16384) == 16384
+    assert detect_hexagon_sessions(models, 16384) == 5
+
+
+def test_no_model_is_given_more_than_six_sessions(tmp_path):
+    """Ten cDSP context banks on the VENTUNO Q, two held by system daemons: one server
+    took the other eight and a ninth hung the board, so six leaves two to the other NPU
+    users."""
+    models = _install(tmp_path, huge=(32, 40000))
+
+    assert configure_llamacpp.MAX_SESSIONS == 6
+    assert detect_hexagon_sessions(models, 4096) == 6
+
+
+def test_qwen3_8b_is_never_sized_below_the_five_sessions_it_loaded_on_at_32k(monkeypatch):
+    """21q, 2026-12-14, fastrpc 1.0.9, MBUF 256,256, n_ubatch 512, one attempt each:
+    Qwen3-8B Q4_0 at 32k loaded and generated on five sessions (busiest 2188 MiB) and on
+    six (1957 MiB). The rule asks for six there, so the context cap brings it to 16k."""
+    monkeypatch.delenv("LLAMA_ARG_UBATCH", raising=False)
+    shape, _ = BOARD_2026_09_21["Qwen_Qwen3-8B-Q4_0"]
+
+    assert shape.sessions_needed(32768) >= 5
 
 
 def test_detect_ctx_size_stops_at_the_floor(tmp_path):
@@ -1258,8 +1326,8 @@ def test_an_unconfigured_context_is_taken_as_the_default_one(tmp_path, monkeypat
 
     out, err = capsys.readouterr()
     assert "an unconfigured context (taken as 16384)" in err
-    # An 8B model at 16k: the context is halved to 8k, and at 8k it needs 3 sessions.
-    assert out.strip() == {"--print-ctx": "8192", "--print-ndev": "4"}[mode]
+    # An 8B model at 16k: four sessions hold it, so the context stays.
+    assert out.strip() == {"--print-ctx": "16384", "--print-ndev": "4"}[mode]
 
 
 def test_the_4b_model_set_keeps_the_full_context(tmp_path):
@@ -1275,14 +1343,14 @@ def test_the_4b_model_set_keeps_the_full_context(tmp_path):
 
 
 def test_an_8b_model_trades_the_context_for_sessions(tmp_path):
-    """With an 8B model installed the context comes down to 8k, where three sessions hold
-    it — as measured in every attempt. At 16k the rule asks for four (three would sit at
-    99% of a 90% budget, and was never seen to load), so the cap fires as it did before."""
+    """With an 8B model installed 16k holds on four sessions (three would sit at 99% of a
+    90% budget, and was never seen to load). At 32k it would need all six, so the cap
+    brings the context back to 16k."""
     models = _install(tmp_path, qwen3_8b=(36, 3739), qwen3_4b=(32, 1790))
 
-    ctx_size = detect_ctx_size(models, 16384)
-    assert ctx_size == 8192
-    assert detect_hexagon_sessions(models, ctx_size) == 3
+    assert detect_ctx_size(models, 16384) == 16384
+    assert detect_hexagon_sessions(models, 16384) == 4
+    assert detect_ctx_size(models, 32768) == 16384
 
 
 # --------------------------------------------------------------------------- #

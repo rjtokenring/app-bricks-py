@@ -379,8 +379,17 @@ SESSION_VMEM = 3285696512
 SESSION_BUDGET_FRACTION = 0.85
 SESSION_BUDGET = int(SESSION_VMEM * SESSION_BUDGET_FRACTION)
 
-# HTP0..HTP3: the Hexagon sessions the cDSP firmware gives one process.
-MAX_SESSIONS = 4
+# HTP0..HTP5: the most Hexagon sessions one server is given. A session takes one of the
+# cDSP context banks, a pool the kernel shares among all processes: ten on the VENTUNO Q,
+# some held by system services. One server opened eight (2026-12-14, fastrpc 1.0.9; 1.0.7
+# stopped every process at four), and asking for a ninth hung the board. Six leaves two to
+# the other NPU users. See ../SESSION_ALLOCATION.md.
+MAX_SESSIONS = 6
+
+# Sessions given when every count strands some model's shared KV layers: four loaded
+# NVIDIA-Nemotron-3.5-Bolt-E4B with its last layers stranded (see
+# ModelShape.strands_shared_layers()); no larger count was tried that way.
+STRANDED_SESSIONS = 4
 
 # Bytes an element of the KV cache costs, by the type llama-server is configured to store
 # it in (LLAMA_ARG_CACHE_TYPE_K / _V, f16 unless the service sets them). The quantized
@@ -601,8 +610,8 @@ class ModelShape(NamedTuple):
 # --------------------------------------------------------------------------- #
 
 GB = 1e9
-FALLBACK_SESSIONS_BY_GGUF_GB = ((3.5, 4), (1.5, 3))
-FALLBACK_SESSIONS_BY_GGUF_GB_SMALL_CTX = ((5.0, 4), (3.5, 3))
+FALLBACK_SESSIONS_BY_GGUF_GB = ((3.5, MAX_SESSIONS), (1.5, 3))
+FALLBACK_SESSIONS_BY_GGUF_GB_SMALL_CTX = ((5.0, MAX_SESSIONS), (3.5, 3))
 FALLBACK_SMALL_CTX_SIZE = 4096
 
 # The models the tables get wrong and the sessions they were pinned to, matched as a
@@ -775,10 +784,11 @@ def read_model_shape(path: Path) -> ModelShape:
 #
 # The context is a server-wide setting, and the KV cache of a large one is what pushes
 # the big models past the sessions available: a model that needs every session at the
-# requested context gets a smaller one instead. The fourth session is the cutoff
-# because that is where the DSP allocator was measured to stop being reproducible —
-# two of the five 16k configurations that need four sessions failed to load, one of
-# them for a model whose byte-identical twin loaded (see ../SESSION_ALLOCATION.md).
+# requested context gets a smaller one instead. Needing every session is the cutoff:
+# the last one is the margin, for the allocator (under MBUF 512, two of the five 16k
+# configurations that needed all of the four sessions then available failed to load)
+# and for the RAM, since the DSP buffers come out of system memory and a model spread
+# over six sessions can hold most of it (see ../SESSION_ALLOCATION.md).
 # --------------------------------------------------------------------------- #
 
 # Sessions a model may need before the context is cut down for it.
@@ -837,9 +847,10 @@ def detect_hexagon_sessions(models, ctx_size: int) -> int:
 
     The fewest that holds the hungriest model and splits the shared KV layers of no model
     that needs more than one session from the layers that own the cache (see
-    ModelShape.strands_shared_layers()), every session when no count below that does. A
-    model that fits one session takes no part: it is split over whatever the others need,
-    and no count above one keeps gemma-4-E2B together anyway.
+    ModelShape.strands_shared_layers()). When no count below MAX_SESSIONS does, the
+    hungriest model's count, at least STRANDED_SESSIONS. A model that fits one session
+    takes no part: it is split over whatever the others need, and no count above one keeps
+    gemma-4-E2B together anyway.
     """
     needed = 1
     split = []
@@ -857,7 +868,7 @@ def detect_hexagon_sessions(models, ctx_size: int) -> int:
             return count
         for name in stranded:
             print(f"  {name}: {sessions(count)} would split its shared KV layers from their cache", file=sys.stderr)
-    return MAX_SESSIONS
+    return max(needed, STRANDED_SESSIONS)
 
 
 def detect_ctx_size(models, ctx_size: int) -> int:
