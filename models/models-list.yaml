@@ -2993,6 +2993,7 @@ models:
       model_size_mb: 203
       default_voice: "alba"
       source: "huggingface"
+      hw_acceleration_backend: "llama.cpp"
       source-model-id: "pocket-tts-without-voice-cloning"
       source-model-url: "https://huggingface.co/macolomb/pocket-tts-without-voice-cloning"
  - "llamacpp:pocket-tts-french":
@@ -3016,6 +3017,7 @@ models:
       model_size_mb: 203
       default_voice: "estelle"
       source: "huggingface"
+      hw_acceleration_backend: "llama.cpp"
       source-model-id: "pocket-tts-without-voice-cloning"
       source-model-url: "https://huggingface.co/macolomb/pocket-tts-without-voice-cloning"
  - "llamacpp:pocket-tts-german":
@@ -3039,6 +3041,7 @@ models:
       model_size_mb: 203
       default_voice: "juergen"
       source: "huggingface"
+      hw_acceleration_backend: "llama.cpp"
       source-model-id: "pocket-tts-without-voice-cloning"
       source-model-url: "https://huggingface.co/macolomb/pocket-tts-without-voice-cloning"
  - "llamacpp:pocket-tts-italian":
@@ -3062,6 +3065,7 @@ models:
       model_size_mb: 203
       default_voice: "giovanni"
       source: "huggingface"
+      hw_acceleration_backend: "llama.cpp"
       source-model-id: "pocket-tts-without-voice-cloning"
       source-model-url: "https://huggingface.co/macolomb/pocket-tts-without-voice-cloning"
  - "llamacpp:pocket-tts-spanish":
@@ -3085,6 +3089,7 @@ models:
       model_size_mb: 203
       default_voice: "lola"
       source: "huggingface"
+      hw_acceleration_backend: "llama.cpp"
       source-model-id: "pocket-tts-without-voice-cloning"
       source-model-url: "https://huggingface.co/macolomb/pocket-tts-without-voice-cloning"
  - "llamacpp:vllm-d3-edge-Q8_0":
