@@ -2832,6 +2832,7 @@ models:
       model_size_mb: 17
       model_parameters: "55.2M"
       source: "huggingface"
+      hw_acceleration_backend: "cpu"
       source-model-id: "Cactus-Compute/whistle"
       source-model-url: "https://huggingface.co/Cactus-Compute/whistle"
       model_publisher: "cactus-compute"
